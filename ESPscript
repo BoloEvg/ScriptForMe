@@ -1,0 +1,377 @@
+
+-- LocalScript
+-- StarterPlayer > StarterPlayerScripts
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+
+local localPlayer = Players.LocalPlayer
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+
+local oldGui = playerGui:FindFirstChild("StudioPlayerHighlighter")
+if oldGui then
+	oldGui:Destroy()
+end
+
+local color = Color3.fromRGB(255, 65, 65)
+local enabled = false
+local connections = {}
+local highlights = {}
+local playerConnections = {}
+
+local function make(className, properties, parent)
+	local object = Instance.new(className)
+	for key, value in pairs(properties) do
+		object[key] = value
+	end
+	object.Parent = parent
+	return object
+end
+
+local function corner(object, radius)
+	make("UICorner", {
+		CornerRadius = UDim.new(0, radius)
+	}, object)
+end
+
+-- Главное окно поверх большинства интерфейсов
+
+local gui = make("ScreenGui", {
+	Name = "StudioPlayerHighlighter",
+	ResetOnSpawn = false,
+	DisplayOrder = 999999,
+	ZIndexBehavior = Enum.ZIndexBehavior.Global,
+	IgnoreGuiInset = true,
+}, playerGui)
+
+local panel = make("Frame", {
+	Name = "Panel",
+	Size = UDim2.fromOffset(280, 210),
+	Position = UDim2.new(0, 24, 0.35, 0),
+	BackgroundColor3 = Color3.fromRGB(24, 27, 35),
+	BorderSizePixel = 0,
+	ZIndex = 999999,
+}, gui)
+
+corner(panel, 10)
+
+make("UIStroke", {
+	Color = Color3.fromRGB(69, 78, 99),
+	Transparency = 0.25,
+	Thickness = 1,
+}, panel)
+
+local header = make("TextLabel", {
+	Name = "Header",
+	Size = UDim2.new(1, -48, 0, 42),
+	Position = UDim2.fromOffset(14, 0),
+	BackgroundTransparency = 1,
+	Active = true,
+	Text = "Player Highlighter",
+	TextColor3 = Color3.fromRGB(242, 244, 250),
+	TextSize = 14,
+	Font = Enum.Font.GothamBold,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 999999,
+}, panel)
+
+local function button(text, position, size, parent)
+	local result = make("TextButton", {
+		Size = size,
+		Position = position,
+		BackgroundColor3 = Color3.fromRGB(51, 61, 83),
+		BorderSizePixel = 0,
+		Text = text,
+		TextColor3 = Color3.fromRGB(245, 247, 252),
+		TextSize = 13,
+		Font = Enum.Font.GothamSemibold,
+		AutoButtonColor = true,
+		ZIndex = 999999,
+	}, parent)
+
+	corner(result, 6)
+	return result
+end
+
+local collapse = button(
+	"−",
+	UDim2.new(1, -38, 0, 7),
+	UDim2.fromOffset(28, 28),
+	panel
+)
+
+local toggle = button(
+	"Включить подсветку",
+	UDim2.fromOffset(14, 52),
+	UDim2.new(1, -28, 0, 36),
+	panel
+)
+
+toggle.BackgroundColor3 = Color3.fromRGB(171, 57, 65)
+
+local settingsButton = button(
+	"Настройки",
+	UDim2.fromOffset(14, 96),
+	UDim2.new(1, -28, 0, 32),
+	panel
+)
+
+settingsButton.BackgroundColor3 = Color3.fromRGB(42, 48, 64)
+
+local settings = make("Frame", {
+	Name = "Settings",
+	Size = UDim2.new(1, -28, 0, 54),
+	Position = UDim2.fromOffset(14, 137),
+	BackgroundTransparency = 1,
+	Visible = false,
+	ZIndex = 999999,
+}, panel)
+
+make("TextLabel", {
+	Size = UDim2.fromOffset(180, 24),
+	Position = UDim2.fromOffset(0, 0),
+	BackgroundTransparency = 1,
+	Text = "Толщина обводки: фиксирована",
+	TextColor3 = Color3.fromRGB(190, 197, 211),
+	TextSize = 11,
+	Font = Enum.Font.Gotham,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 999999,
+}, settings)
+
+make("TextLabel", {
+	Size = UDim2.fromOffset(40, 24),
+	Position = UDim2.fromOffset(0, 28),
+	BackgroundTransparency = 1,
+	Text = "Цвет",
+	TextColor3 = Color3.fromRGB(190, 197, 211),
+	TextSize = 12,
+	Font = Enum.Font.Gotham,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 999999,
+}, settings)
+
+local colorButton = button(
+	"Красный",
+	UDim2.fromOffset(45, 28),
+	UDim2.fromOffset(72, 25),
+	settings
+)
+
+colorButton.TextSize = 11
+colorButton.BackgroundColor3 = Color3.fromRGB(150, 52, 60)
+
+local status = make("TextLabel", {
+	Name = "Status",
+	Size = UDim2.new(1, -28, 0, 18),
+	Position = UDim2.new(0, 14, 1, -23),
+	BackgroundTransparency = 1,
+	Text = "Готов к работе",
+	TextColor3 = Color3.fromRGB(151, 162, 183),
+	TextSize = 10,
+	Font = Enum.Font.Gotham,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	ZIndex = 999999,
+}, panel)
+
+-- Подсветка игроков
+
+local function removePlayerHighlight(player)
+	local highlight = highlights[player]
+
+	if highlight then
+		highlight:Destroy()
+		highlights[player] = nil
+	end
+end
+
+local function addCharacterHighlight(player, character)
+	removePlayerHighlight(player)
+
+	if not enabled or player == localPlayer or not character then
+		return
+	end
+
+	local highlight = Instance.new("Highlight")
+	highlight.Name = "PlayerDebugHighlight"
+	highlight.Adornee = character
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.FillTransparency = 1
+	highlight.OutlineTransparency = 0
+	highlight.OutlineColor = color
+	highlight.Parent = character
+
+	highlights[player] = highlight
+end
+
+local function refreshHighlights()
+	for _, player in ipairs(Players:GetPlayers()) do
+		addCharacterHighlight(player, player.Character)
+	end
+
+	status.Text = enabled
+		and "Подсветка включена"
+		or "Подсветка выключена"
+end
+
+local function connectPlayer(player)
+	if playerConnections[player] then
+		return
+	end
+
+	playerConnections[player] = {
+		player.CharacterAdded:Connect(function(character)
+			addCharacterHighlight(player, character)
+		end),
+
+		player.CharacterRemoving:Connect(function()
+			removePlayerHighlight(player)
+		end),
+	}
+
+	if player.Character then
+		addCharacterHighlight(player, player.Character)
+	end
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+	connectPlayer(player)
+end
+
+table.insert(connections, Players.PlayerAdded:Connect(connectPlayer))
+
+table.insert(connections, Players.PlayerRemoving:Connect(function(player)
+	removePlayerHighlight(player)
+
+	local list = playerConnections[player]
+
+	if list then
+		for _, connection in ipairs(list) do
+			connection:Disconnect()
+		end
+
+		playerConnections[player] = nil
+	end
+end))
+
+-- Переключатель подсветки
+
+toggle.MouseButton1Click:Connect(function()
+	enabled = not enabled
+
+	toggle.Text = enabled
+		and "Выключить подсветку"
+		or "Включить подсветку"
+
+	toggle.BackgroundColor3 = enabled
+		and Color3.fromRGB(48, 137, 101)
+		or Color3.fromRGB(171, 57, 65)
+
+	refreshHighlights()
+end)
+
+-- Настройки
+
+settingsButton.MouseButton1Click:Connect(function()
+	settings.Visible = not settings.Visible
+
+	panel.Size = settings.Visible
+		and UDim2.fromOffset(280, 210)
+		or UDim2.fromOffset(280, 135)
+end)
+
+colorButton.MouseButton1Click:Connect(function()
+	if color == Color3.fromRGB(255, 65, 65) then
+		color = Color3.fromRGB(70, 160, 255)
+		colorButton.Text = "Синий"
+		colorButton.BackgroundColor3 = Color3.fromRGB(54, 100, 160)
+	else
+		color = Color3.fromRGB(255, 65, 65)
+		colorButton.Text = "Красный"
+		colorButton.BackgroundColor3 = Color3.fromRGB(150, 52, 60)
+	end
+
+	for _, highlight in pairs(highlights) do
+		highlight.OutlineColor = color
+	end
+end)
+
+-- Сворачивание
+
+local minimized = false
+
+collapse.MouseButton1Click:Connect(function()
+	minimized = not minimized
+
+	collapse.Text = minimized and "+" or "−"
+
+	toggle.Visible = not minimized
+	settingsButton.Visible = not minimized
+	settings.Visible = not minimized and settings.Visible
+	status.Visible = not minimized
+
+	panel.Size = minimized
+		and UDim2.fromOffset(280, 42)
+		or (settings.Visible
+			and UDim2.fromOffset(280, 210)
+			or UDim2.fromOffset(280, 135))
+end)
+
+-- Перетаскивание окна
+
+local dragging = false
+local dragStart
+local startPosition
+
+header.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+
+		dragging = true
+		dragStart = input.Position
+		startPosition = panel.Position
+
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+	if dragging and (
+		input.UserInputType == Enum.UserInputType.MouseMovement
+		or input.UserInputType == Enum.UserInputType.Touch
+	) then
+
+		local delta = input.Position - dragStart
+
+		panel.Position = UDim2.new(
+			startPosition.X.Scale,
+			startPosition.X.Offset + delta.X,
+			startPosition.Y.Scale,
+			startPosition.Y.Offset + delta.Y
+		)
+	end
+end))
+
+-- Очистка
+
+gui.Destroying:Connect(function()
+	for _, connection in ipairs(connections) do
+		connection:Disconnect()
+	end
+
+	for player, list in pairs(playerConnections) do
+		for _, connection in ipairs(list) do
+			connection:Disconnect()
+		end
+
+		playerConnections[player] = nil
+	end
+
+	for player in pairs(highlights) do
+		removePlayerHighlight(player)
+	end
+end)
