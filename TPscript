@@ -1,0 +1,557 @@
+
+--// TELEPORT MANAGER 2.3
+--// LocalScript для Roblox Studio
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+local oldGui = playerGui:FindFirstChild("TeleportManager")
+if oldGui then
+    oldGui:Destroy()
+end
+
+local points = {}
+local nextPointId = 1
+local editingIndex = nil
+local editingMode = nil
+local minimized = false
+local globalConnections = {}
+
+local C = {
+    bg = Color3.fromRGB(17, 20, 28),
+    panel = Color3.fromRGB(25, 29, 40),
+    card = Color3.fromRGB(32, 37, 50),
+    input = Color3.fromRGB(22, 26, 36),
+    accent = Color3.fromRGB(101, 137, 255),
+    green = Color3.fromRGB(48, 177, 126),
+    red = Color3.fromRGB(220, 82, 95),
+    gray = Color3.fromRGB(57, 64, 82),
+    stroke = Color3.fromRGB(67, 77, 101),
+    text = Color3.fromRGB(241, 244, 252),
+    muted = Color3.fromRGB(153, 164, 185)
+}
+
+local function create(class, props, parent)
+    local obj = Instance.new(class)
+    for k, v in pairs(props) do
+        obj[k] = v
+    end
+    obj.Parent = parent
+    return obj
+end
+
+local function round(obj, radius)
+    create("UICorner", {
+        CornerRadius = UDim.new(0, radius)
+    }, obj)
+end
+
+local function stroke(obj, color, transparency)
+    return create("UIStroke", {
+        Color = color,
+        Transparency = transparency or 0,
+        Thickness = 1
+    }, obj)
+end
+
+local function parseNumber(value)
+    local number = tonumber(value)
+    if not number or number ~= number then
+        return nil
+    end
+    if math.abs(number) > 1000000 then
+        return nil
+    end
+    return number
+end
+
+local function makeButton(parent, text, size, position, color)
+    local button = create("TextButton", {
+        Size = size,
+        Position = position,
+        BackgroundColor3 = color,
+        BorderSizePixel = 0,
+        Text = text,
+        TextColor3 = C.text,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        AutoButtonColor = true
+    }, parent)
+    round(button, 6)
+    return button
+end
+
+local gui = create("ScreenGui", {
+    Name = "TeleportManager",
+    DisplayOrder = 100,
+    IgnoreGuiInset = true,
+    ResetOnSpawn = false
+}, playerGui)
+
+local cameraConnection
+gui.Destroying:Connect(function()
+    for _, connection in ipairs(globalConnections) do
+        connection:Disconnect()
+    end
+    if cameraConnection then
+        cameraConnection:Disconnect()
+    end
+end)
+
+local scale = create("UIScale", {}, gui)
+
+local function updateScale()
+    local camera = workspace.CurrentCamera
+    if camera then
+        local viewport = camera.ViewportSize
+        scale.Scale = math.clamp(
+            math.min(viewport.X / 400, viewport.Y / 520),
+            0.55,
+            1.05
+        )
+    end
+end
+
+local function bindCamera()
+    if cameraConnection then
+        cameraConnection:Disconnect()
+        cameraConnection = nil
+    end
+
+    local camera = workspace.CurrentCamera
+    if camera then
+        cameraConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
+    end
+
+    updateScale()
+end
+
+table.insert(globalConnections, workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(bindCamera))
+bindCamera()
+
+local main = create("Frame", {
+    AnchorPoint = Vector2.new(0.5, 0),
+    Size = UDim2.fromOffset(380, 480),
+    Position = UDim2.new(0.5, 0, 0.5, -240),
+    BackgroundColor3 = C.bg,
+    BorderSizePixel = 0
+}, gui)
+round(main, 12)
+stroke(main, C.stroke, 0.45)
+
+local header = create("Frame", {
+    Size = UDim2.new(1, 0, 0, 64),
+    BackgroundColor3 = C.panel,
+    BorderSizePixel = 0
+}, main)
+round(header, 12)
+
+create("UIGradient", {
+    Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(37, 44, 62)),
+        ColorSequenceKeypoint.new(1, C.panel)
+    }),
+    Rotation = 0
+}, header)
+
+local title = create("TextLabel", {
+    Size = UDim2.new(1, -76, 0, 24),
+    Position = UDim2.fromOffset(18, 10),
+    BackgroundTransparency = 1,
+    Text = "Точки перемещения",
+    TextColor3 = C.text,
+    TextSize = 17,
+    Font = Enum.Font.GothamBold,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, header)
+
+create("TextLabel", {
+    Size = UDim2.new(1, -76, 0, 18),
+    Position = UDim2.fromOffset(18, 34),
+    BackgroundTransparency = 1,
+    Text = "Сохраняй места и возвращайся к ним",
+    TextColor3 = C.muted,
+    TextSize = 11,
+    Font = Enum.Font.Gotham,
+    TextXAlignment = Enum.TextXAlignment.Left
+}, header)
+
+local minimize = makeButton(
+    header, "−",
+    UDim2.fromOffset(34, 30),
+    UDim2.new(1, -46, 0, 17),
+    C.gray
+)
+
+local addButton = makeButton(
+    main, "+  СОХРАНИТЬ ТЕКУЩУЮ ПОЗИЦИЮ",
+    UDim2.new(1, -28, 0, 42),
+    UDim2.fromOffset(14, 76),
+    C.accent
+)
+addButton.TextSize = 13
+
+local scroll = create("ScrollingFrame", {
+    Size = UDim2.new(1, -28, 1, -170),
+    Position = UDim2.fromOffset(14, 130),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 4,
+    ScrollBarImageColor3 = C.accent,
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    ScrollingDirection = Enum.ScrollingDirection.Y
+}, main)
+
+local layout = create("UIListLayout", {
+    Padding = UDim.new(0, 9),
+    SortOrder = Enum.SortOrder.LayoutOrder
+}, scroll)
+
+local emptyState = create("TextLabel", {
+    Size = UDim2.new(1, -4, 0, 88),
+    BackgroundColor3 = C.card,
+    BorderSizePixel = 0,
+    Text = "Здесь пока пусто\nСохрани текущую позицию кнопкой выше",
+    TextColor3 = C.muted,
+    TextSize = 13,
+    Font = Enum.Font.Gotham,
+    TextWrapped = true,
+    LayoutOrder = 0
+}, scroll)
+round(emptyState, 8)
+stroke(emptyState, C.stroke, 0.75)
+
+local status = create("TextLabel", {
+    Size = UDim2.new(1, -28, 0, 20),
+    Position = UDim2.new(0, 14, 1, -27),
+    BackgroundTransparency = 1,
+    Text = "Готово к работе",
+    TextColor3 = C.muted,
+    TextSize = 11,
+    Font = Enum.Font.Gotham,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd
+}, main)
+
+local function setStatus(message, color)
+    status.Text = message
+    status.TextColor3 = color or C.muted
+end
+
+local function getRoot()
+    local character = player.Character
+    if not character then
+        return nil
+    end
+    return character:FindFirstChild("HumanoidRootPart")
+end
+
+local refresh
+
+local function editorActions(parent, onSave)
+    makeButton(parent, "OK", UDim2.fromOffset(76, 29), UDim2.fromOffset(0, 10), C.green)
+        .MouseButton1Click:Connect(onSave)
+
+    makeButton(parent, "Отмена", UDim2.fromOffset(76, 29), UDim2.fromOffset(0, 46), C.gray)
+        .MouseButton1Click:Connect(function()
+            editingIndex = nil
+            editingMode = nil
+            refresh()
+        end)
+end
+
+local function makeCard(index, point)
+    local card = create("Frame", {
+        Size = UDim2.new(1, -4, 0, 92),
+        BackgroundColor3 = C.card,
+        BorderSizePixel = 0,
+        LayoutOrder = index
+    }, scroll)
+    round(card, 8)
+    stroke(card, C.stroke, 0.78)
+
+    local left = create("Frame", {
+        Size = UDim2.new(1, -100, 1, 0),
+        BackgroundTransparency = 1
+    }, card)
+
+    local right = create("Frame", {
+        Size = UDim2.fromOffset(90, 88),
+        Position = UDim2.new(1, -94, 0, 0),
+        BackgroundTransparency = 1
+    }, card)
+
+    if editingIndex == index and editingMode == "rename" then
+        local input = create("TextBox", {
+            Size = UDim2.new(1, -16, 0, 32),
+            Position = UDim2.fromOffset(8, 8),
+            BackgroundColor3 = C.input,
+            BorderSizePixel = 0,
+            Text = point.name,
+            TextColor3 = C.text,
+            TextSize = 13,
+            Font = Enum.Font.Gotham,
+            ClearTextOnFocus = false
+        }, left)
+        round(input, 5)
+
+        editorActions(right, function()
+            local name = input.Text:gsub("^%s+", ""):gsub("%s+$", "")
+            if name == "" then
+                setStatus("Название не должно быть пустым", C.red)
+                return
+            end
+            local characterCount = utf8.len(name)
+            if not characterCount or characterCount > 32 then
+                setStatus("Название: не более 32 символов", C.red)
+                return
+            end
+
+            point.name = name
+            editingIndex = nil
+            editingMode = nil
+            setStatus("Название точки обновлено", C.green)
+            refresh()
+        end)
+
+        return card
+    end
+
+    -- РЕДАКТИРОВАНИЕ ВСЕХ КООРДИНАТ В ОДНОЙ СТРОКЕ
+    if editingIndex == index and editingMode == "coords" then
+        local heading = create("TextLabel", {
+            Size = UDim2.new(1, -10, 0, 20),
+            Position = UDim2.fromOffset(9, 7),
+            BackgroundTransparency = 1,
+            Text = "X, Y, Z — через запятую",
+            TextColor3 = C.text,
+            TextSize = 12,
+            Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Left
+        }, left)
+
+        local input = create("TextBox", {
+            Size = UDim2.new(1, -16, 0, 34),
+            Position = UDim2.fromOffset(8, 38),
+            BackgroundColor3 = C.input,
+            BorderSizePixel = 0,
+            Text = string.format(
+                "%.2f, %.2f, %.2f",
+                point.position.X,
+                point.position.Y,
+                point.position.Z
+            ),
+            TextColor3 = C.text,
+            TextSize = 13,
+            Font = Enum.Font.Gotham,
+            ClearTextOnFocus = false
+        }, left)
+        round(input, 5)
+
+        editorActions(right, function()
+            local x, y, z = input.Text:match("^%s*([^,]+),%s*([^,]+),%s*([^,]+)%s*$")
+            local values = {
+                x and parseNumber(x),
+                y and parseNumber(y),
+                z and parseNumber(z)
+            }
+
+            if not values[1] or not values[2] or not values[3] then
+                heading.Text = "Ошибка: введи X, Y, Z"
+                heading.TextColor3 = C.red
+                setStatus("Нужны три числа через запятую (от −1 000 000 до 1 000 000)", C.red)
+                return
+            end
+
+            point.position = Vector3.new(
+                values[1],
+                values[2],
+                values[3]
+            )
+
+            editingIndex = nil
+            editingMode = nil
+            setStatus("Координаты точки обновлены", C.green)
+            refresh()
+        end)
+
+        return card
+    end
+
+    local nameLabel = create("TextLabel", {
+        Size = UDim2.new(1, -10, 0, 25),
+        Position = UDim2.fromOffset(9, 7),
+        BackgroundTransparency = 1,
+        Text = point.name,
+        TextColor3 = C.text,
+        TextSize = 14,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, left)
+
+    local pos = point.position
+
+    create("TextLabel", {
+        Size = UDim2.new(1, -10, 0, 22),
+        Position = UDim2.fromOffset(9, 36),
+        BackgroundTransparency = 1,
+        Text = string.format(
+            "X: %.2f  |  Y: %.2f  |  Z: %.2f",
+            pos.X, pos.Y, pos.Z
+        ),
+        TextColor3 = C.muted,
+        TextSize = 12,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, left)
+
+    local tp = makeButton(right, "TP",
+        UDim2.fromOffset(58, 25),
+        UDim2.fromOffset(0, 7), C.green)
+
+    local rename = makeButton(right, "Имя",
+        UDim2.fromOffset(35, 24),
+        UDim2.fromOffset(0, 39), C.gray)
+
+    local coords = makeButton(right, "XYZ",
+        UDim2.fromOffset(35, 24),
+        UDim2.fromOffset(40, 39), C.accent)
+
+    local delete = makeButton(card, "×",
+        UDim2.fromOffset(20, 20),
+        UDim2.new(1, -25, 0, 5), C.red)
+
+    tp.MouseButton1Click:Connect(function()
+        local root = getRoot()
+        if not root then
+            setStatus("Персонаж ещё не готов — попробуй снова", C.red)
+            return
+        end
+
+        root.CFrame = CFrame.new(point.position + Vector3.new(0, 3, 0))
+        setStatus("Перемещение: " .. point.name, C.green)
+    end)
+
+    rename.MouseButton1Click:Connect(function()
+        editingIndex = index
+        editingMode = "rename"
+        setStatus("Введи новое название точки", C.muted)
+        refresh()
+    end)
+
+    coords.MouseButton1Click:Connect(function()
+        editingIndex = index
+        editingMode = "coords"
+        setStatus("Формат координат: X, Y, Z", C.muted)
+        refresh()
+    end)
+
+    delete.MouseButton1Click:Connect(function()
+        table.remove(points, index)
+        editingIndex = nil
+        editingMode = nil
+        setStatus("Точка удалена", C.muted)
+        refresh()
+    end)
+
+    return card
+end
+
+refresh = function()
+    for _, child in ipairs(scroll:GetChildren()) do
+        if child:IsA("Frame") then
+            child:Destroy()
+        end
+    end
+
+    emptyState.Visible = #points == 0
+
+    for index, point in ipairs(points) do
+        makeCard(index, point)
+    end
+end
+
+addButton.MouseButton1Click:Connect(function()
+    local root = getRoot()
+    if not root then
+        setStatus("Персонаж ещё не готов — попробуй снова", C.red)
+        return
+    end
+
+    local pointName = "Точка " .. nextPointId
+    nextPointId = nextPointId + 1
+    table.insert(points, {
+        name = pointName,
+        position = root.Position
+    })
+
+    setStatus("Текущая позиция сохранена", C.green)
+    refresh()
+end)
+
+minimize.MouseButton1Click:Connect(function()
+    minimized = not minimized
+
+    if minimized then
+        main.Size = UDim2.fromOffset(380, 64)
+        addButton.Visible = false
+        scroll.Visible = false
+        status.Visible = false
+        minimize.Text = "+"
+    else
+        main.Size = UDim2.fromOffset(380, 480)
+        addButton.Visible = true
+        scroll.Visible = true
+        status.Visible = true
+        minimize.Text = "−"
+    end
+end)
+
+-- ПЕРЕМЕЩЕНИЕ ОКНА МЫШЬЮ И КАСАНИЕМ
+local dragging = false
+local dragStart
+local startPosition
+local dragInput
+
+header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        startPosition = main.Position
+
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+header.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+table.insert(globalConnections, UserInputService.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        local delta = input.Position - dragStart
+
+        main.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end))
+
+refresh()
